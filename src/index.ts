@@ -13,7 +13,7 @@ import {
   withSavedRooms,
   type LaunchWorkspace,
 } from "./launch-cache.ts";
-import { APPROVAL_STYLES, approvalLink } from "./approvals.ts";
+import { installOnePassword, ONE_PASSWORD_STYLES } from "./onepassword.ts";
 import { projectIcon } from "./project-icon.ts";
 import { BRIDGE_ACCOUNT_DATA, slackAccountAvatar } from "./slack-avatar.ts";
 import { installTaskSummary, TASK_SUMMARY_STYLES } from "./task-summary.ts";
@@ -355,21 +355,24 @@ function install(
   const preview =
     typeof clientModule.getUrlPreview === "function"
       ? zami.patch.instead(clientModule, "getUrlPreview", ([url], original) =>
-          isMatrixPreview(url) || approvalLink(url) || resolveIssue(url, "")
-            ? Promise.resolve(null)
-            : original(url),
+          isMatrixPreview(url) || resolveIssue(url, "") ? Promise.resolve(null) : original(url),
         )
       : undefined;
   const roomNameToken = "LEON_ROOM_NAME";
-  const { native } = zami;
   const chatPresentation = installChatPresentation(
     resolveIssue,
     composerPlaceholder(t("messageInput.message", { roomName: roomNameToken }), roomNameToken),
     (room, userId) => clientModule.getMemberAvatar(room, userId),
     (target, props) => zami.ui.render(target, avatar, props),
-    native?.available() ? (link) => native.reactNative("Linking", "openURL", link) : undefined,
-    (message) => zami.ui.toast?.(message),
   );
+  // Grok Bot's 1Password requests, from grokbot22zami (onepassword.ts).
+  const onePassword = installOnePassword({
+    client: () => zam.unsafe.getClient() ?? null,
+    open: zami.native?.available()
+      ? (link) => zami.native!.reactNative("Linking", "openURL", link)
+      : undefined,
+    notify: (message) => zami.ui.toast?.(message),
+  });
   const taskSummary = installTaskSummary(clientModule);
 
   const rail = element("nav", "leon-rail");
@@ -1163,6 +1166,7 @@ function install(
     saveRooms();
     preview?.dispose();
     chatPresentation.dispose();
+    onePassword.dispose();
     if (homeProfile) state.roomsTick++;
     resetApp();
     switcher.dispose();
@@ -1225,7 +1229,7 @@ export default {
 const STYLES = `
 ${TASK_SUMMARY_STYLES}
 ${MESSAGE_STYLES}
-${APPROVAL_STYLES}
+${ONE_PASSWORD_STYLES}
 /* Cards mounted before the plugin loaded, including the saved launch page. */
 :is([data-zam-region="app"], [data-zami-launch-region="app"]) [data-event-id] div.mt-2:has(> a.no-underline:is(
   [href="https://matrix.to" i], [href="http://matrix.to" i],

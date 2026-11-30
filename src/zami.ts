@@ -30,6 +30,15 @@ type ObservedMatrixEvent =
 
 export interface MatrixClient {
   getUserId(): string | null;
+  /** A token a third party checks with the homeserver to learn who this is (Matrix OpenID). */
+  getOpenIdToken?(): Promise<{
+    access_token: string;
+    expires_in: number;
+    matrix_server_name: string;
+  }>;
+  getPushers?(): Promise<{
+    pushers?: { pushkey: string; app_id: string; kind?: string; device_display_name?: string }[];
+  }>;
   on(event: ObservedMatrixEvent, listener: (event: MatrixEvent) => void): void;
   on(event: "Room.tags", listener: () => void): void;
   off(event: ObservedMatrixEvent, listener: (event: MatrixEvent) => void): void;

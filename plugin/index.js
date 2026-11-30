@@ -1,62 +1,4 @@
 // Generated from src/index.ts by vp build.
-// src/approvals.ts
-/** The page whose fragment carries the request (`#l=<onepassword:// link>`). */
-var HANDOFF = "https://grokbot-admin.leonsilicon.ai/1password";
-/** The only kind of link opened from here: an access request, which 1Password shows before sharing. */
-var REQUEST = "onepassword://grant-brokered-access?";
-var WEB = "https://cursor.com/bot/1password/approve";
-var MAX_REQUEST = 2600;
-var APPROVAL_ATTRIBUTE = "data-leon-approval";
-/** On the element that holds a card's approval links, so they sit side by side. */
-var APPROVAL_ROW_ATTRIBUTE = "data-leon-approvals";
-var APPROVAL_OPENING_ATTRIBUTE = "data-leon-opening";
-/** What a link in a message approves, if it is one of a 1Password request card's two links. */
-function approvalLink(href) {
-	let url;
-	try {
-		url = new URL(href);
-	} catch {
-		return;
-	}
-	const page = `${url.origin}${url.pathname}`;
-	if (page === WEB) return url.hash.length > 1 ? { kind: "web" } : void 0;
-	if (page !== HANDOFF) return;
-	const open = new URLSearchParams(url.hash.slice(1)).get("l") ?? "";
-	if (!open.startsWith(REQUEST) || open.length > MAX_REQUEST) return;
-	return {
-		kind: "app",
-		open
-	};
-}
-var LINK$1 = `[data-zam-region="app"] .message-body a[${APPROVAL_ATTRIBUTE}]`;
-var APPROVAL_STYLES = `
-[data-zam-region="app"] .message-body [${APPROVAL_ROW_ATTRIBUTE}] {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  margin-block: .4rem;
-  /* The bridge joins the two links with " - ". */
-  font-size: 0;
-}
-${LINK$1} {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 2.25rem;
-  padding: .4rem .9rem;
-  border-radius: .6rem;
-  background: var(--zam-bg-tertiary);
-  color: var(--zam-text-primary);
-  font-size: .875rem;
-  font-weight: 600;
-  line-height: 1.2;
-  text-decoration: none;
-}
-${LINK$1}[${APPROVAL_ATTRIBUTE}="app"] {
-  background: var(--zam-accent-fill);
-  color: white;
-}
-${LINK$1}[${APPROVAL_OPENING_ATTRIBUTE}] { opacity: .6; }
-`;
 // src/workspace.ts
 var AWAITING = "Awaiting Leon";
 var LINEAR_ISSUE_ACCOUNT_DATA = "ai.leonsilicon.linear.issue";
@@ -362,7 +304,7 @@ function issueChip(issue) {
 	}
 	return chip;
 }
-function installChatPresentation(resolveIssue, normalizePlaceholder, getMemberAvatar, renderAvatar, openApproval, notify = () => {}) {
+function installChatPresentation(resolveIssue, normalizePlaceholder, getMemberAvatar, renderAvatar) {
 	const links = /* @__PURE__ */ new WeakMap();
 	const editors = /* @__PURE__ */ new WeakMap();
 	const avatars = /* @__PURE__ */ new Map();
@@ -426,32 +368,7 @@ function installChatPresentation(resolveIssue, normalizePlaceholder, getMemberAv
 	function refreshMessages() {
 		document.querySelectorAll(MESSAGE).forEach(updateMessage);
 	}
-	function updateApproval(link) {
-		const approval = approvalLink(link.getAttribute("href") ?? "");
-		if (!approval) {
-			if (!link.hasAttribute("data-leon-approval")) return false;
-			link.removeAttribute(APPROVAL_ATTRIBUTE);
-			const row = link.parentElement;
-			if (row && !row.querySelector(`:scope > a[data-leon-approval]`)) row.removeAttribute(APPROVAL_ROW_ATTRIBUTE);
-			return false;
-		}
-		if (link.getAttribute("data-leon-approval") !== approval.kind) link.setAttribute(APPROVAL_ATTRIBUTE, approval.kind);
-		const row = link.parentElement;
-		if (row && !row.hasAttribute("data-leon-approvals")) row.setAttribute(APPROVAL_ROW_ATTRIBUTE, "");
-		return true;
-	}
-	function openApprovalLink(event) {
-		const link = event.target instanceof Element ? event.target.closest(`a[${APPROVAL_ATTRIBUTE}="app"]`) : null;
-		const approval = link ? approvalLink(link.getAttribute("href") ?? "") : void 0;
-		if (!link || !openApproval || approval?.kind !== "app") return;
-		event.preventDefault();
-		event.stopPropagation();
-		if (link.hasAttribute("data-leon-opening")) return;
-		link.setAttribute(APPROVAL_OPENING_ATTRIBUTE, "");
-		openApproval(approval.open).catch(() => notify("1Password didn't open on this device. Use “Approve in a browser” instead.")).finally(() => link.removeAttribute(APPROVAL_OPENING_ATTRIBUTE));
-	}
 	function updateLink(link) {
-		if (updateApproval(link)) return;
 		const saved = links.get(link);
 		const decorated = saved && link.childNodes.length === 1 && link.firstChild === saved.chip;
 		const original = decorated ? saved.original : Array.from(link.childNodes);
@@ -531,7 +448,6 @@ function installChatPresentation(resolveIssue, normalizePlaceholder, getMemberAv
 			...EDITOR_ATTRIBUTES
 		]
 	});
-	document.addEventListener("click", openApprovalLink, true);
 	scan(document);
 	return {
 		refreshIssues: () => document.querySelectorAll(LINK).forEach(updateLink),
@@ -545,14 +461,6 @@ function installChatPresentation(resolveIssue, normalizePlaceholder, getMemberAv
 		refreshMessages,
 		dispose() {
 			observer.disconnect();
-			document.removeEventListener("click", openApprovalLink, true);
-			for (const attribute of [
-				APPROVAL_ATTRIBUTE,
-				APPROVAL_ROW_ATTRIBUTE,
-				APPROVAL_OPENING_ATTRIBUTE
-			]) document.querySelectorAll(`[${attribute}]`).forEach((marked) => {
-				marked.removeAttribute(attribute);
-			});
 			avatars.forEach((_, row) => removeAvatar(row));
 			document.querySelectorAll(`[${AUTHOR_ATTRIBUTE}]`).forEach((row) => {
 				row.removeAttribute(AUTHOR_ATTRIBUTE);
@@ -677,6 +585,266 @@ function withSavedRooms(live, saved, current) {
 	}
 	return rooms;
 }
+// src/onepassword.ts
+var SERVICE = "https://grokbot22zami.leonsilicon.ai";
+/** The only link opened in 1Password: an access request, which 1Password shows before it shares anything. */
+var ACCESS_REQUEST = "onepassword://grant-brokered-access?";
+var ZAMI_APP_ID = /^com\.leonsilicon\.zami(\.[a-z]+)?$/;
+/** Between reads while a request waits on screen, and otherwise. */
+var WAITING_MS = 15e3;
+var IDLE_MS = 6e4;
+/** Zami's push tokens are registered again this often, so grokbot22zami keeps them. */
+var REGISTER_MS = 216e5;
+/** How long an ended request stays on screen, saying how it ended. */
+var ENDED_MS = 6e3;
+/** grokbot22zami, with this account's OpenID token. */
+function grokbot22zami(client, fetchImpl = (input, init) => fetch(input, init), now = Date.now) {
+	let token;
+	async function openId(fresh = false) {
+		if (!fresh && token && token.until > now()) return token.value;
+		const matrix = client();
+		if (!matrix?.getOpenIdToken) throw new Error("Zami isn't signed in yet");
+		const issued = await matrix.getOpenIdToken();
+		token = {
+			value: issued.access_token,
+			until: now() + Math.max(0, issued.expires_in - 120) * 1e3
+		};
+		return token.value;
+	}
+	async function post(path, body) {
+		for (const fresh of [false, true]) {
+			const response = await fetchImpl(`${SERVICE}${path}`, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${await openId(fresh)}`,
+					"content-type": "application/json"
+				},
+				body: JSON.stringify(body)
+			});
+			if (response.status === 401 && !fresh) continue;
+			const answer = await response.json().catch(() => ({}));
+			if (!response.ok || answer.ok === false) throw new Error(answer.error ?? `grokbot22zami answered HTTP ${response.status}`);
+			return answer;
+		}
+		throw new Error("grokbot22zami didn't let this account in");
+	}
+	const requests = async (path = "/zami/requests", body = {}) => (await post(path, body)).requests ?? [];
+	return {
+		requests: () => requests(),
+		recheck: (key) => requests("/zami/recheck", { key }),
+		/** Registers this account's Zami push tokens, from its Matrix pushers. */
+		async register() {
+			const matrix = client();
+			if (!matrix?.getPushers) return 0;
+			const { pushers = [] } = await matrix.getPushers();
+			const devices = pushers.filter((pusher) => ZAMI_APP_ID.test(pusher.app_id) && pusher.pushkey).map((pusher) => ({
+				token: pusher.pushkey,
+				app_id: pusher.app_id,
+				name: pusher.device_display_name ?? ""
+			}));
+			if (!devices.length) return 0;
+			return (await post("/zami/devices", { devices })).devices ?? 0;
+		}
+	};
+}
+/** Whether a request's link may be opened in 1Password. */
+function opensAccessRequest(link) {
+	return link.startsWith(ACCESS_REQUEST) && link.length < 2600;
+}
+var TORONTO_TIME = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "America/Toronto",
+	hour: "numeric",
+	minute: "2-digit",
+	hour12: true
+});
+function host(website) {
+	try {
+		return new URL(website).hostname;
+	} catch {
+		return website;
+	}
+}
+/** One request as the banner shows it. */
+function requestView(request) {
+	return {
+		heading: `${request.bot.startsWith("Task slack:") ? "A Grok task bot" : request.bot || "Grok Bot"} asks 1Password for a login`,
+		title: request.title,
+		logins: request.logins.map((login) => [host(login.website), login.reason].filter(Boolean).join(": ")),
+		expires: request.expires_at ? `Expires ${TORONTO_TIME.format(request.expires_at)}` : "",
+		ended: request.state === "done" ? request.outcome || "No longer waiting" : ""
+	};
+}
+var element$1 = (tag, className, text = "") => {
+	const node = document.createElement(tag);
+	node.className = className;
+	if (text) node.textContent = text;
+	return node;
+};
+/**
+* Shows the waiting 1Password requests at the top of the app, and keeps them current: when Zami
+* opens, when it comes back to the front (asking grokbot22zami to have Grok Bot check the request
+* again, since 1Password tells Grok Bot nothing by itself), and every so often in between.
+*/
+function installOnePassword(options) {
+	const service = grokbot22zami(options.client, options.fetch);
+	const root = element$1("div", "leon-1p");
+	root.setAttribute("role", "region");
+	root.setAttribute("aria-label", "1Password requests");
+	document.body.append(root);
+	let shown = /* @__PURE__ */ new Map();
+	const ended = /* @__PURE__ */ new Map();
+	let timer;
+	let registeredAt = 0;
+	let stopped = false;
+	let reading;
+	function open(link) {
+		const opener = options.open;
+		if (opener) return opener(link);
+		window.open(link, "_blank", "noopener");
+		return Promise.resolve();
+	}
+	function render() {
+		root.replaceChildren();
+		for (const request of shown.values()) {
+			const view = requestView(request);
+			const card = element$1("section", "leon-1p-card");
+			card.dataset.state = request.state;
+			card.append(element$1("p", "leon-1p-heading", `🔐 ${view.heading}`));
+			card.append(element$1("p", "leon-1p-title", view.title));
+			for (const login of view.logins) card.append(element$1("p", "leon-1p-login", login));
+			if (view.ended) card.append(element$1("p", "leon-1p-ended", view.ended));
+			else {
+				const actions = element$1("div", "leon-1p-actions");
+				if (opensAccessRequest(request.app_link)) {
+					const approve = element$1("button", "leon-1p-approve", "Approve in 1Password");
+					approve.type = "button";
+					approve.addEventListener("click", () => {
+						approve.disabled = true;
+						open(request.app_link).catch(() => options.notify("1Password didn't open on this device. Use “In a browser” instead.")).finally(() => {
+							approve.disabled = false;
+						});
+					});
+					actions.append(approve);
+				}
+				if (request.web_link?.startsWith("https://")) {
+					const web = element$1("button", "leon-1p-web", "In a browser");
+					web.type = "button";
+					web.addEventListener("click", () => void open(request.web_link).catch(() => {}));
+					actions.append(web);
+				}
+				card.append(actions);
+				if (view.expires) card.append(element$1("p", "leon-1p-expires", view.expires));
+			}
+			root.append(card);
+		}
+		root.hidden = shown.size === 0;
+	}
+	function apply(requests) {
+		const next = /* @__PURE__ */ new Map();
+		const now = Date.now();
+		for (const request of requests) {
+			if (request.state === "pending") {
+				next.set(request.key, request);
+				continue;
+			}
+			if (!shown.has(request.key)) continue;
+			const since = ended.get(request.key) ?? now;
+			ended.set(request.key, since);
+			if (now - since < ENDED_MS) next.set(request.key, request);
+		}
+		for (const key of ended.keys()) if (!next.has(key)) ended.delete(key);
+		shown = next;
+		render();
+	}
+	async function read(recheck) {
+		try {
+			if (Date.now() - registeredAt > REGISTER_MS) {
+				await service.register();
+				registeredAt = Date.now();
+			}
+			const waiting = [...shown.values()].filter((request) => request.state === "pending");
+			if (recheck && waiting.length) {
+				let latest = [];
+				for (const request of waiting) latest = await service.recheck(request.key);
+				apply(latest);
+			} else apply(await service.requests());
+		} catch {}
+	}
+	function schedule() {
+		clearTimeout(timer);
+		if (stopped) return;
+		const waiting = [...shown.values()].some((request) => request.state === "pending");
+		timer = setTimeout(() => void refresh(false), ended.size ? ENDED_MS : waiting ? WAITING_MS : IDLE_MS);
+	}
+	function refresh(recheck) {
+		if (document.visibilityState === "hidden") {
+			schedule();
+			return Promise.resolve();
+		}
+		reading ??= read(recheck).finally(() => {
+			reading = void 0;
+			schedule();
+		});
+		return reading;
+	}
+	const onVisible = () => {
+		if (document.visibilityState === "visible") refresh(true);
+	};
+	document.addEventListener("visibilitychange", onVisible);
+	refresh(false);
+	return {
+		refresh: () => refresh(false),
+		dispose() {
+			stopped = true;
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", onVisible);
+			root.remove();
+		}
+	};
+}
+var ONE_PASSWORD_STYLES = `
+.leon-1p {
+  position: fixed;
+  z-index: 2147483000;
+  inset: calc(env(safe-area-inset-top, 0px) + .5rem) .5rem auto;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  margin-inline: auto;
+  max-inline-size: 32rem;
+  pointer-events: none;
+}
+.leon-1p[hidden] { display: none; }
+.leon-1p-card {
+  padding: .75rem .9rem;
+  border: 1px solid var(--zam-divider);
+  border-radius: .9rem;
+  background: var(--zam-bg-secondary, var(--zam-bg-tertiary));
+  box-shadow: 0 6px 24px rgb(0 0 0 / .18);
+  color: var(--zam-text-primary);
+  pointer-events: auto;
+}
+.leon-1p-card p { margin: 0; }
+.leon-1p-heading { color: var(--zam-text-secondary); font-size: .75rem; font-weight: 600; }
+.leon-1p-title { margin-block-start: .15rem !important; font-size: .95rem; font-weight: 650; }
+.leon-1p-login { color: var(--zam-text-secondary); font-size: .8rem; overflow-wrap: anywhere; }
+.leon-1p-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .6rem; }
+.leon-1p-actions button {
+  min-block-size: 2.25rem;
+  padding: .4rem .9rem;
+  border: 0;
+  border-radius: .6rem;
+  background: var(--zam-bg-tertiary);
+  color: var(--zam-text-primary);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.leon-1p-actions .leon-1p-approve { background: var(--zam-accent-fill); color: white; }
+.leon-1p-actions button:disabled { opacity: .6; }
+.leon-1p-expires { margin-block-start: .4rem !important; color: var(--zam-text-muted); font-size: .75rem; }
+.leon-1p-ended { margin-block-start: .4rem !important; color: var(--zam-text-secondary); font-size: .85rem; font-weight: 600; }
+`;
 // src/project-icon.ts
 var SVG_NS = "http://www.w3.org/2000/svg";
 var CUBE = "M12 3 3.5 7.75v8.5L12 21l8.5-4.75v-8.5L12 3Z M3.5 7.75 12 12.5l8.5-4.75 M12 12.5V21";
@@ -1045,10 +1213,14 @@ function install(zam, zami, { rooms, ui, closeSidebar, auth, clientModule, avata
 		if (homeProfile?.roomId === room.roomId && homeProfile.userId === userId && userId === auth.userId) return homeProfile.avatarUrl ?? void 0;
 	});
 	const resolveIssue = (url, label) => issueForLink(url, label, data, (href) => parseMatrixLink?.(href), (id) => Boolean(clientModule.getRoom(id)));
-	const preview = typeof clientModule.getUrlPreview === "function" ? zami.patch.instead(clientModule, "getUrlPreview", ([url], original) => isMatrixPreview(url) || approvalLink(url) || resolveIssue(url, "") ? Promise.resolve(null) : original(url)) : void 0;
+	const preview = typeof clientModule.getUrlPreview === "function" ? zami.patch.instead(clientModule, "getUrlPreview", ([url], original) => isMatrixPreview(url) || resolveIssue(url, "") ? Promise.resolve(null) : original(url)) : void 0;
 	const roomNameToken = "LEON_ROOM_NAME";
-	const { native } = zami;
-	const chatPresentation = installChatPresentation(resolveIssue, composerPlaceholder(t("messageInput.message", { roomName: roomNameToken }), roomNameToken), (room, userId) => clientModule.getMemberAvatar(room, userId), (target, props) => zami.ui.render(target, avatar, props), native?.available() ? (link) => native.reactNative("Linking", "openURL", link) : void 0, (message) => zami.ui.toast?.(message));
+	const chatPresentation = installChatPresentation(resolveIssue, composerPlaceholder(t("messageInput.message", { roomName: roomNameToken }), roomNameToken), (room, userId) => clientModule.getMemberAvatar(room, userId), (target, props) => zami.ui.render(target, avatar, props));
+	const onePassword = installOnePassword({
+		client: () => zam.unsafe.getClient() ?? null,
+		open: zami.native?.available() ? (link) => zami.native.reactNative("Linking", "openURL", link) : void 0,
+		notify: (message) => zami.ui.toast?.(message)
+	});
 	const taskSummary = installTaskSummary(clientModule);
 	const rail = element("nav", "leon-rail");
 	rail.setAttribute("aria-label", "Linear projects");
@@ -1647,6 +1819,7 @@ function install(zam, zami, { rooms, ui, closeSidebar, auth, clientModule, avata
 		saveRooms();
 		preview?.dispose();
 		chatPresentation.dispose();
+		onePassword.dispose();
 		if (homeProfile) state.roomsTick++;
 		resetApp();
 		switcher.dispose();
@@ -1695,7 +1868,7 @@ var src_default = {
 var STYLES = `
 ${TASK_SUMMARY_STYLES}
 ${MESSAGE_STYLES}
-${APPROVAL_STYLES}
+${ONE_PASSWORD_STYLES}
 /* Cards mounted before the plugin loaded, including the saved launch page. */
 :is([data-zam-region="app"], [data-zami-launch-region="app"]) [data-event-id] div.mt-2:has(> a.no-underline:is(
   [href="https://matrix.to" i], [href="http://matrix.to" i],

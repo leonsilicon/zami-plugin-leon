@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { approvalLink } from "./src/approvals.ts";
+import { grokbot22zami, opensAccessRequest, requestView } from "./src/onepassword.ts";
 import { composerPlaceholder, isMatrixPreview, issueForLink, messageAuthor } from "./src/chat.ts";
 import { readLaunchWorkspace, saveLaunchWorkspace, withSavedRooms } from "./src/launch-cache.ts";
 import { slackAccountAvatar } from "./src/slack-avatar.ts";
@@ -133,30 +133,93 @@ void test("Matrix web previews are suppressed without matching other sites", () 
   assert.equal(isMatrixPreview("https://example.org/matrix.to"), false);
 });
 
-void test("a 1Password request card's links are found, and nothing else is opened in the app", () => {
-  const request = `onepassword://grant-brokered-access?access_request_reference=${"r".repeat(40)}`;
-  const handoff = (link: string) =>
-    `https://grokbot-admin.leonsilicon.ai/1password#${new URLSearchParams({ l: link }).toString()}`;
-  assert.deepEqual(approvalLink(handoff(request)), { kind: "app", open: request });
+void test("a 1Password request shows who asks, for which sites, until when", () => {
+  const request = {
+    key: "agent-1/t0s1",
+    bot: "Task slack:C0TASK00001/1796010676.617399",
+    title: "Sign in to Google Cloud Billing",
+    logins: [{ website: "https://accounts.google.com", reason: "Billing" }],
+    app_link: "onepassword://grant-brokered-access?access_request_reference=abc",
+    web_link: "https://cursor.com/bot/1password/approve#access_request_reference=abc",
+    asked_at: Date.UTC(2026, 10, 30, 15, 3),
+    expires_at: Date.UTC(2026, 10, 30, 15, 13),
+    state: "pending" as const,
+    outcome: null,
+  };
+  assert.deepEqual(requestView(request), {
+    heading: "A Grok task bot asks 1Password for a login",
+    title: "Sign in to Google Cloud Billing",
+    logins: ["accounts.google.com: Billing"],
+    expires: "Expires 10:13 a.m.",
+    ended: "",
+  });
+  assert.equal(requestView({ ...request, state: "done", outcome: "Approved" }).ended, "Approved");
+  assert.equal(opensAccessRequest(request.app_link), true);
+  assert.equal(opensAccessRequest("onepassword://view-item?v=1"), false);
+  assert.equal(opensAccessRequest("https://evil.example/"), false);
+});
+
+void test("grokbot22zami is asked with this account's OpenID token, renewed once when refused", async () => {
+  let issued = 0;
+  const client = {
+    getOpenIdToken: async () => ({
+      access_token: `token-${++issued}`,
+      expires_in: 3600,
+      matrix_server_name: "beeper.com",
+    }),
+    getPushers: async () => ({
+      pushers: [
+        {
+          pushkey: "ExponentPushToken[phone]",
+          app_id: "com.leonsilicon.zami",
+          device_display_name: "iOS (a)",
+        },
+        { pushkey: "ExponentPushToken[staging]", app_id: "com.leonsilicon.zami.staging" },
+        { pushkey: "beeper-token", app_id: "com.beeper.ios" },
+      ],
+    }),
+  };
+  const calls: { path: string; auth: string | null; body: unknown }[] = [];
+  let refuse = false;
+  const service = grokbot22zami(
+    () => client,
+    async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const auth = new Headers(init?.headers).get("authorization");
+      calls.push({ path: url.pathname, auth, body: JSON.parse(init?.body as string) as unknown });
+      if (refuse && auth === "Bearer token-1")
+        return Response.json({ error: "unauthorized" }, { status: 401 });
+      return Response.json({ ok: true, requests: [], devices: 2 });
+    },
+  );
+  await service.requests();
+  await service.requests();
   assert.deepEqual(
-    approvalLink(
-      "https://cursor.com/bot/1password/approve#access_request_reference=abc&access_request_id=def",
-    ),
-    { kind: "web" },
+    calls.map((call) => [call.path, call.auth]),
+    [
+      ["/zami/requests", "Bearer token-1"],
+      ["/zami/requests", "Bearer token-1"],
+    ],
   );
-  // Only an access request, which 1Password shows before it shares anything.
-  assert.equal(approvalLink(handoff("onepassword://view-item?v=1&i=2")), undefined);
-  assert.equal(approvalLink(handoff("https://evil.example/")), undefined);
-  assert.equal(approvalLink(handoff(`${request}${"x".repeat(2600)}`)), undefined);
-  assert.equal(approvalLink("https://grokbot-admin.leonsilicon.ai/1password"), undefined);
-  assert.equal(
-    approvalLink(`https://grokbot-admin.leonsilicon.ai.evil.example/1password#l=${request}`),
-    undefined,
+  refuse = true;
+  await service.recheck("agent-1/t0s1");
+  assert.deepEqual(
+    calls.slice(2).map((call) => [call.path, call.auth, call.body]),
+    [
+      ["/zami/recheck", "Bearer token-1", { key: "agent-1/t0s1" }],
+      ["/zami/recheck", "Bearer token-2", { key: "agent-1/t0s1" }],
+    ],
   );
-  assert.equal(approvalLink(`https://grokbot-admin.leonsilicon.ai/other#l=${request}`), undefined);
-  assert.equal(approvalLink("https://cursor.com/bot/1password/approve"), undefined);
-  assert.equal(approvalLink("https://cursor.com/bot/onboarding#x=1"), undefined);
-  assert.equal(approvalLink("not a link"), undefined);
+  // Only Zami's own pushers: Beeper's app has its own notifications.
+  assert.equal(await service.register(), 2);
+  assert.deepEqual(calls.at(-1)?.body, {
+    devices: [
+      { token: "ExponentPushToken[phone]", app_id: "com.leonsilicon.zami", name: "iOS (a)" },
+      { token: "ExponentPushToken[staging]", app_id: "com.leonsilicon.zami.staging", name: "" },
+    ],
+  });
+  // Signed out: nothing is asked.
+  await assert.rejects(grokbot22zami(() => null).requests(), /isn't signed in/);
 });
 
 void test("composer removes extra room sigils using the translated template", () => {
