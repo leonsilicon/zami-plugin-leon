@@ -13,6 +13,7 @@ import {
   withSavedRooms,
   type LaunchWorkspace,
 } from "./launch-cache.ts";
+import { APPROVAL_STYLES, approvalLink } from "./approvals.ts";
 import { projectIcon } from "./project-icon.ts";
 import { BRIDGE_ACCOUNT_DATA, slackAccountAvatar } from "./slack-avatar.ts";
 import { installTaskSummary, TASK_SUMMARY_STYLES } from "./task-summary.ts";
@@ -354,15 +355,20 @@ function install(
   const preview =
     typeof clientModule.getUrlPreview === "function"
       ? zami.patch.instead(clientModule, "getUrlPreview", ([url], original) =>
-          isMatrixPreview(url) || resolveIssue(url, "") ? Promise.resolve(null) : original(url),
+          isMatrixPreview(url) || approvalLink(url) || resolveIssue(url, "")
+            ? Promise.resolve(null)
+            : original(url),
         )
       : undefined;
   const roomNameToken = "LEON_ROOM_NAME";
+  const { native } = zami;
   const chatPresentation = installChatPresentation(
     resolveIssue,
     composerPlaceholder(t("messageInput.message", { roomName: roomNameToken }), roomNameToken),
     (room, userId) => clientModule.getMemberAvatar(room, userId),
     (target, props) => zami.ui.render(target, avatar, props),
+    native?.available() ? (link) => native.reactNative("Linking", "openURL", link) : undefined,
+    (message) => zami.ui.toast?.(message),
   );
   const taskSummary = installTaskSummary(clientModule);
 
@@ -1219,6 +1225,7 @@ export default {
 const STYLES = `
 ${TASK_SUMMARY_STYLES}
 ${MESSAGE_STYLES}
+${APPROVAL_STYLES}
 /* Cards mounted before the plugin loaded, including the saved launch page. */
 :is([data-zam-region="app"], [data-zami-launch-region="app"]) [data-event-id] div.mt-2:has(> a.no-underline:is(
   [href="https://matrix.to" i], [href="http://matrix.to" i],

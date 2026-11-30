@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { approvalLink } from "./src/approvals.ts";
 import { composerPlaceholder, isMatrixPreview, issueForLink, messageAuthor } from "./src/chat.ts";
 import { readLaunchWorkspace, saveLaunchWorkspace, withSavedRooms } from "./src/launch-cache.ts";
 import { slackAccountAvatar } from "./src/slack-avatar.ts";
@@ -130,6 +131,32 @@ void test("Matrix web previews are suppressed without matching other sites", () 
   assert.equal(isMatrixPreview("https://matrix.to/"), true);
   assert.equal(isMatrixPreview("https://matrix.to.example.org/"), false);
   assert.equal(isMatrixPreview("https://example.org/matrix.to"), false);
+});
+
+void test("a 1Password request card's links are found, and nothing else is opened in the app", () => {
+  const request = `onepassword://grant-brokered-access?access_request_reference=${"r".repeat(40)}`;
+  const handoff = (link: string) =>
+    `https://grokbot-admin.leonsilicon.ai/1password#${new URLSearchParams({ l: link }).toString()}`;
+  assert.deepEqual(approvalLink(handoff(request)), { kind: "app", open: request });
+  assert.deepEqual(
+    approvalLink(
+      "https://cursor.com/bot/1password/approve#access_request_reference=abc&access_request_id=def",
+    ),
+    { kind: "web" },
+  );
+  // Only an access request, which 1Password shows before it shares anything.
+  assert.equal(approvalLink(handoff("onepassword://view-item?v=1&i=2")), undefined);
+  assert.equal(approvalLink(handoff("https://evil.example/")), undefined);
+  assert.equal(approvalLink(handoff(`${request}${"x".repeat(2600)}`)), undefined);
+  assert.equal(approvalLink("https://grokbot-admin.leonsilicon.ai/1password"), undefined);
+  assert.equal(
+    approvalLink(`https://grokbot-admin.leonsilicon.ai.evil.example/1password#l=${request}`),
+    undefined,
+  );
+  assert.equal(approvalLink(`https://grokbot-admin.leonsilicon.ai/other#l=${request}`), undefined);
+  assert.equal(approvalLink("https://cursor.com/bot/1password/approve"), undefined);
+  assert.equal(approvalLink("https://cursor.com/bot/onboarding#x=1"), undefined);
+  assert.equal(approvalLink("not a link"), undefined);
 });
 
 void test("composer removes extra room sigils using the translated template", () => {

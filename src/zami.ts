@@ -127,6 +127,12 @@ export interface ZamiApi {
   components: { get(name: string): Promise<Component> };
   ui: {
     render(target: HTMLElement, component: Component, props: Record<string, unknown>): Disposable;
+    toast?(message: string): void;
+  };
+  /** The app's native side. Absent in Zami builds from before plugins could reach it. */
+  native?: {
+    available(): boolean;
+    reactNative(api: "Linking", method: "openURL", url: string): Promise<unknown>;
   };
   app: {
     loadEarly(): void;

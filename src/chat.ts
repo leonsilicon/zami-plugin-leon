@@ -1,3 +1,9 @@
+import {
+  APPROVAL_ATTRIBUTE,
+  APPROVAL_OPENING_ATTRIBUTE,
+  APPROVAL_ROW_ATTRIBUTE,
+  approvalLink,
+} from "./approvals.ts";
 import { issueChannel, type Channel, type workspace } from "./workspace.ts";
 import type { MatrixLink, Room } from "./zami.ts";
 
@@ -137,6 +143,13 @@ export function installChatPresentation(
     target: HTMLElement,
     props: { id: string; name: string; src: string | null; size: number },
   ) => { dispose(): void },
+  /**
+   * Opens a 1Password access request in the 1Password app. Without it (a Zami build with no
+   * native side for plugins), the approval button stays the link it was, to the page that opens
+   * the app from a browser.
+   */
+  openApproval?: (link: string) => Promise<unknown>,
+  notify: (message: string) => void = () => {},
 ) {
   const links = new WeakMap<Element, { original: Node[]; chip: HTMLElement; key: string }>();
   const editors = new WeakMap<Element, Map<string, { original: string; normalized: string }>>();
@@ -198,7 +211,45 @@ export function installChatPresentation(
     document.querySelectorAll(MESSAGE).forEach(updateMessage);
   }
 
+  function updateApproval(link: Element) {
+    const approval = approvalLink(link.getAttribute("href") ?? "");
+    if (!approval) {
+      if (!link.hasAttribute(APPROVAL_ATTRIBUTE)) return false;
+      link.removeAttribute(APPROVAL_ATTRIBUTE);
+      const row = link.parentElement;
+      if (row && !row.querySelector(`:scope > a[${APPROVAL_ATTRIBUTE}]`))
+        row.removeAttribute(APPROVAL_ROW_ATTRIBUTE);
+      return false;
+    }
+    if (link.getAttribute(APPROVAL_ATTRIBUTE) !== approval.kind)
+      link.setAttribute(APPROVAL_ATTRIBUTE, approval.kind);
+    const row = link.parentElement;
+    if (row && !row.hasAttribute(APPROVAL_ROW_ATTRIBUTE))
+      row.setAttribute(APPROVAL_ROW_ATTRIBUTE, "");
+    return true;
+  }
+
+  function openApprovalLink(event: MouseEvent) {
+    const link =
+      event.target instanceof Element
+        ? event.target.closest(`a[${APPROVAL_ATTRIBUTE}="app"]`)
+        : null;
+    const approval = link ? approvalLink(link.getAttribute("href") ?? "") : undefined;
+    if (!link || !openApproval || approval?.kind !== "app") return;
+    // The link's own page would open the same request from a browser: go straight to the app.
+    event.preventDefault();
+    event.stopPropagation();
+    if (link.hasAttribute(APPROVAL_OPENING_ATTRIBUTE)) return;
+    link.setAttribute(APPROVAL_OPENING_ATTRIBUTE, "");
+    void openApproval(approval.open)
+      .catch(() =>
+        notify("1Password didn't open on this device. Use “Approve in a browser” instead."),
+      )
+      .finally(() => link.removeAttribute(APPROVAL_OPENING_ATTRIBUTE));
+  }
+
   function updateLink(link: Element) {
+    if (updateApproval(link)) return;
     const saved = links.get(link);
     const decorated = saved && link.childNodes.length === 1 && link.firstChild === saved.chip;
     const original = decorated ? saved.original : Array.from(link.childNodes);
@@ -278,6 +329,8 @@ export function installChatPresentation(
     attributes: true,
     attributeFilter: ["href", "data-sender", ...EDITOR_ATTRIBUTES],
   });
+  // Before Zam's own handlers, and before the tap becomes a navigation.
+  document.addEventListener("click", openApprovalLink, true);
   scan(document);
 
   return {
@@ -292,6 +345,15 @@ export function installChatPresentation(
     refreshMessages,
     dispose() {
       observer.disconnect();
+      document.removeEventListener("click", openApprovalLink, true);
+      for (const attribute of [
+        APPROVAL_ATTRIBUTE,
+        APPROVAL_ROW_ATTRIBUTE,
+        APPROVAL_OPENING_ATTRIBUTE,
+      ])
+        document.querySelectorAll(`[${attribute}]`).forEach((marked) => {
+          marked.removeAttribute(attribute);
+        });
       avatars.forEach((_, row) => removeAvatar(row));
       document.querySelectorAll(`[${AUTHOR_ATTRIBUTE}]`).forEach((row) => {
         row.removeAttribute(AUTHOR_ATTRIBUTE);
